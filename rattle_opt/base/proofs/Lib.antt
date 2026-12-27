@@ -1,0 +1,76 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.dsp_core.specs.Lemmas.GridIndex use idx2d_eq, idx2d_lt
+from Rattle.vello_base.crate.needs use
+    convolve_x_base-tap_loop-preserved-goal, convolve_y_base-tap_loop-preserved-goal
+from Rattle.vello_base.specs use
+    clane_f32, conv_col_acc_spec, conv_row_acc_spec, extend_idx_spec, fir_mac32,
+    lane_f32, sample_col_spec, sample_row_spec, zero32
+from RattleIeee.Float use canonical_nan, canonicalize
+from native.List use elements, get_elem?-eq-get_or, lengths
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, with_elements, canon, elements, lengths, idx2d_lt, idx2d_eq)
+
+pub convolve_x_base-tap_loop-preserved {𝓁} : convolve_x_base-tap_loop-preserved-goal {𝓁}
+convolve_x_base-tap_loop-preserved known =
+    let hnext : known.j.result ≡ suc known.tap_loop.j = omega only (known.j.is) in
+    let hk : known.element-kernel.value ≡ lane_f32 known.args.kernel.now known.tap_loop.j =
+        grind only (get_elem?-eq-get_or known.args.kernel.now canonical_nan {n = known.tap_loop.j} (omega only (known.tap_loop-test.is, known.len-klen.ensures.value)), known.element-kernel.is, lane_f32) in
+    let hsamp : known.match-extend_idx.p ≡ sample_row_spec known.args.src.now known.row_off.result known.args.width known.col_loop.x known.tap_loop.j known.args.radius known.args.mode =
+        elim known.match-extend_idx.branch [
+          inl way ↦
+            grind only (sample_row_spec, way.p-is, way.in-None.is, known.extend_idx.ensures.value, zero32)
+        | inr way ↦
+            let hbound : way.in-Some.field-0 < known.args.width = known.extend_idx.ensures.bound way.in-Some.field-0 way.in-Some.is in
+            let hidx : known.row_off.result + way.in-Some.field-0 < known.args.width * known.args.height =
+                let h1 = idx2d_lt way.in-Some.field-0 known.row_loop.y known.args.width known.args.height hbound known.row_loop-test.is in
+                omega only (h1, known.tap_loop.invariant.3) in
+            let hs : way.element-src.value ≡ lane_f32 known.args.src.now (known.row_off.result + way.in-Some.field-0) =
+                grind only (get_elem?-eq-get_or known.args.src.now canonical_nan {n = known.row_off.result + way.in-Some.field-0} (omega only (hidx, known.requires.6)), way.element-src.is, lane_f32) in
+            grind only (sample_row_spec, way.p-is, way.in-Some.is, known.extend_idx.ensures.value, hs)
+        ] in
+    let hacc : canonicalize known.fir_mac32-acc.result
+               ≡ canonicalize (conv_row_acc_spec known.args.src.now known.args.kernel.now known.row_off.result known.args.width known.col_loop.x known.args.radius known.args.mode known.j.result) =
+        let hstep = ap (λ n. conv_row_acc_spec known.args.src.now known.args.kernel.now known.row_off.result known.args.width known.col_loop.x known.args.radius known.args.mode n) hnext in
+        grind only (canon, hstep, known.fir_mac32-acc.ensures.value, known.tap_loop.invariant.4, hsamp, hk, fir_mac32, conv_row_acc_spec) in
+    ( known.tap_loop.invariant.0
+    , known.tap_loop.invariant.1
+    , omega only (known.tap_loop-test.is, known.j.is)
+    , known.tap_loop.invariant.3
+    , hacc
+    )
+
+pub convolve_y_base-tap_loop-preserved {𝓁} : convolve_y_base-tap_loop-preserved-goal {𝓁}
+convolve_y_base-tap_loop-preserved known =
+    let hnext : known.j.result ≡ suc known.tap_loop.j = omega only (known.j.is) in
+    let hk : known.element-kernel.value ≡ lane_f32 known.args.kernel.now known.tap_loop.j =
+        grind only (get_elem?-eq-get_or known.args.kernel.now canonical_nan {n = known.tap_loop.j} (omega only (known.tap_loop-test.is, known.len-klen.ensures.value)), known.element-kernel.is, lane_f32) in
+    let hsamp : known.match-extend_idx.p ≡ sample_col_spec known.args.src.now known.args.width known.args.height known.col_loop.x known.row_loop.y known.tap_loop.j known.args.radius known.args.mode =
+        elim known.match-extend_idx.branch [
+          inl way ↦
+            grind only (sample_col_spec, way.p-is, way.in-None.is, known.extend_idx.ensures.value, zero32)
+        | inr way ↦
+            let hbound : way.in-Some.field-0 < known.args.height = known.extend_idx.ensures.bound way.in-Some.field-0 way.in-Some.is in
+            let hidx : way.in-Some.field-0 * known.args.width + known.col_loop.x < known.args.width * known.args.height =
+                omega only (idx2d_lt known.col_loop.x way.in-Some.field-0 known.args.width known.args.height known.col_loop-test.is hbound) in
+            let hs : way.element-src.value ≡ lane_f32 known.args.src.now (way.in-Some.field-0 * known.args.width + known.col_loop.x) =
+                grind only (get_elem?-eq-get_or known.args.src.now canonical_nan {n = way.in-Some.field-0 * known.args.width + known.col_loop.x} (omega only (hidx, known.requires.6)), way.element-src.is, lane_f32) in
+            grind only (sample_col_spec, way.p-is, way.in-Some.is, known.extend_idx.ensures.value, hs)
+        ] in
+    let hacc : canonicalize known.fir_mac32-acc.result
+               ≡ canonicalize (conv_col_acc_spec known.args.src.now known.args.kernel.now known.args.width known.args.height known.col_loop.x known.row_loop.y known.args.radius known.args.mode known.j.result) =
+        let hstep = ap (λ n. conv_col_acc_spec known.args.src.now known.args.kernel.now known.args.width known.args.height known.col_loop.x known.row_loop.y known.args.radius known.args.mode n) hnext in
+        grind only (canon, hstep, known.fir_mac32-acc.ensures.value, known.tap_loop.invariant.4, hsamp, hk, fir_mac32, conv_col_acc_spec) in
+    ( known.tap_loop.invariant.0
+    , known.tap_loop.invariant.1
+    , omega only (known.tap_loop-test.is, known.j.is)
+    , known.tap_loop.invariant.3
+    , hacc
+    )

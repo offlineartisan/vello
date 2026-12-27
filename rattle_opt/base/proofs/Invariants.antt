@@ -1,0 +1,74 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use ◌≡◌
+from Rattle.vello_base.crate.given use convolve_x_base-given, convolve_y_base-given
+from Rattle.vello_base.specs use clane_f32, conv_col_acc_spec, conv_row_acc_spec
+from RattleIeee.Float use canonicalize
+from native.List use length
+
+abbrev pub convolve_x_base {𝓁} : convolve_x_base-given {𝓁, _}
+convolve_x_base = record {
+  row_loop = λ now.
+    (now.y ≤ now.height)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now (yy * now.width) now.width xx now.radius now.mode now.klen));
+  row_loop-measure = λ now. now.height - now.y;
+
+  col_loop = λ now.
+    (now.y < now.height)
+    × (now.x ≤ now.width)
+    × (now.row_off ≡ now.y * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now (yy * now.width) now.width xx now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.x →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width xx now.radius now.mode now.klen));
+  col_loop-measure = λ now. now.width - now.x;
+
+  tap_loop = λ now.
+    (now.y < now.height)
+    × (now.x < now.width)
+    × (now.j ≤ now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (canonicalize now.acc ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width now.x now.radius now.mode now.j));
+  tap_loop-measure = λ now. now.klen - now.j;
+}
+
+abbrev pub convolve_y_base {𝓁} : convolve_y_base-given {𝓁, _}
+convolve_y_base = record {
+  row_loop = λ now.
+    (now.y ≤ now.height)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen));
+  row_loop-measure = λ now. now.height - now.y;
+
+  col_loop = λ now.
+    (now.y < now.height)
+    × (now.x ≤ now.width)
+    × (now.row_off ≡ now.y * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.x →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx now.y now.radius now.mode now.klen));
+  col_loop-measure = λ now. now.width - now.x;
+
+  tap_loop = λ now.
+    (now.y < now.height)
+    × (now.x < now.width)
+    × (now.j ≤ now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (canonicalize now.acc ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height now.x now.y now.radius now.mode now.j));
+  tap_loop-measure = λ now. now.klen - now.j;
+}

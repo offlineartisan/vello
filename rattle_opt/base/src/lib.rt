@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) scalar baseline
+//! modeling `vello_cpu`'s separable 1D Gaussian convolution (`convolve_x` and `convolve_y`)
+//! with per-tap `EdgeMode` dispatch, reusing `@rattle_dsp_proofs//dsp_core`.
+
+use dsp_core::fir_mac32;
+
+ghost { from RattleIeee.Float use canonicalize };
+
+/// Unsigned equivalent of `extend(x + j - radius, size, mode)` for `mode`:
+/// - `0` = `EdgeMode::None` (`None` when out of bounds)
+/// - `1` = `EdgeMode::Duplicate`
+/// - `2` = `EdgeMode::Wrap`
+/// - `3` = `EdgeMode::Mirror`
+#[inline(always)]
+pub fn extend_idx(x: usize, j: usize, radius: usize, size: usize, mode: u32) -> Option<usize>
+    requires { (1 ≤ size) × (x < size) × (j ≤ 256) × (radius ≤ 256) × (size ≤ 65536) }
+    ensures { result ≡ specs.extend_idx_spec x j radius size mode }
+    ensures bound { (sx : ℕ) → result ≡ Some sx → sx < size }
+{
+    let sum = x + j;
+    if sum < radius {
+        let d = radius - sum;
+        if mode == 0 {
+            None
+        } else if mode == 1 {
+            Some(0)
+        } else if mode == 2 {
+            let m = d % size;
+            if m == 0 { Some(0) } else { Some(size - m) }
+        } else {
+            let period = size * 2;
+            let m = d % period;
+            let r = if m == 0 { 0 } else { period - m };
+            if r < size { Some(r) } else { Some(period - r - 1) }
+        }
+    } else {
+        let c = sum - radius;
+        if c < size {
+            Some(c)
+        } else if mode == 0 {
+            None
+        } else if mode == 1 {
+            Some(size - 1)
+        } else if mode == 2 {
+            Some(c % size)
+        } else {
+            let period = size * 2;
+            let r = c % period;
+            if r < size { Some(r) } else { Some(period - r - 1) }
+        }
+    }
+}
+
+/// Baseline horizontal 1D convolution with per-tap `EdgeMode` dispatch on every pixel.
+#[inline(never)]
+pub fn convolve_x_base(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+)
+    requires {
+        (1 ≤ width) × (width ≤ 4096)
+        × (1 ≤ height) × (height ≤ 4096)
+        × (radius ≤ 128)
+        × (length kernel.now ≤ 256)
+        × (width * height ≤ length src.now)
+        × (width * height ≤ length dst.old)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures exact {
+        (y : ℕ) → y < height → (x : ℕ) → x < width →
+            specs.clane_f32 dst.new (y * width + x)
+            ≡ canonicalize (specs.conv_row_acc_spec src.now kernel.now (y * width) width x radius mode (length kernel.now))
+    }
+{
+    let klen = kernel.len();
+    let mut y: usize = 0;
+    'row_loop: while y < height {
+        let row_off = y * width;
+        let mut x: usize = 0;
+        'col_loop: while x < width {
+            let mut acc: f32 = 0.0_f32;
+            let mut j: usize = 0;
+            'tap_loop: while j < klen {
+                let p: f32 = match extend_idx(x, j, radius, width, mode) {
+                    None => 0.0_f32,
+                    Some(sx) => src[row_off + sx],
+                };
+                acc = fir_mac32(acc, p, kernel[j]);
+                j += 1;
+            }
+            dst[row_off + x] = acc;
+            x += 1;
+        }
+        y += 1;
+    }
+}
+
+/// Baseline vertical 1D convolution with per-tap `EdgeMode` dispatch on every pixel.
+#[inline(never)]
+pub fn convolve_y_base(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+)
+    requires {
+        (1 ≤ width) × (width ≤ 4096)
+        × (1 ≤ height) × (height ≤ 4096)
+        × (radius ≤ 128)
+        × (length kernel.now ≤ 256)
+        × (width * height ≤ length src.now)
+        × (width * height ≤ length dst.old)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures exact {
+        (y : ℕ) → y < height → (x : ℕ) → x < width →
+            specs.clane_f32 dst.new (y * width + x)
+            ≡ canonicalize (specs.conv_col_acc_spec src.now kernel.now width height x y radius mode (length kernel.now))
+    }
+{
+    let klen = kernel.len();
+    let mut y: usize = 0;
+    'row_loop: while y < height {
+        let row_off = y * width;
+        let mut x: usize = 0;
+        'col_loop: while x < width {
+            let mut acc: f32 = 0.0_f32;
+            let mut j: usize = 0;
+            'tap_loop: while j < klen {
+                let p: f32 = match extend_idx(y, j, radius, height, mode) {
+                    None => 0.0_f32,
+                    Some(sy) => src[sy * width + x],
+                };
+                acc = fir_mac32(acc, p, kernel[j]);
+                j += 1;
+            }
+            dst[row_off + x] = acc;
+            x += 1;
+        }
+        y += 1;
+    }
+}
+
+#[test]
+fn test_vello_base()
+    panics_only_if { ⊤ }
+{
+    // Edge mode coordinate checks
+    assert_eq!(extend_idx(0, 0, 1, 5, 0), None);
+    assert_eq!(extend_idx(0, 0, 1, 5, 1), Some(0));
+    assert_eq!(extend_idx(0, 0, 1, 5, 2), Some(4));
+    assert_eq!(extend_idx(0, 0, 1, 5, 3), Some(0));
+    assert_eq!(extend_idx(4, 2, 1, 5, 0), None);
+    assert_eq!(extend_idx(4, 2, 1, 5, 1), Some(4));
+    assert_eq!(extend_idx(4, 2, 1, 5, 2), Some(0));
+    assert_eq!(extend_idx(4, 2, 1, 5, 3), Some(4));
+    assert_eq!(extend_idx(2, 1, 1, 5, 0), Some(2));
+    assert_eq!(extend_idx(2, 1, 1, 5, 2), Some(2));
+
+    // Simple 1D blur test: [0.25, 0.5, 0.25] on [0, 4, 0, 8, 0]
+    let src = [0.0_f32, 4.0, 0.0, 8.0, 0.0];
+    let k = [0.25_f32, 0.5, 0.25];
+    let mut dst = [0.0_f32; 5];
+    convolve_x_base(&src, &mut dst, 5, 1, &k, 1, 0);
+    assert_eq!(dst[0], 1.0);
+    assert_eq!(dst[1], 2.0);
+    assert_eq!(dst[2], 3.0);
+    assert_eq!(dst[3], 4.0);
+    assert_eq!(dst[4], 2.0);
+}

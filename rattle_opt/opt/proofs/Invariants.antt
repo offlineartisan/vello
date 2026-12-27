@@ -1,0 +1,218 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use ◌≡◌
+from Rattle.vello_opt.crate.given use
+    convolve_rgba2_f32x8-given, convolve_x_opt-given, convolve_y_opt-given
+from Rattle.vello_opt.specs use
+    clane_f32, conv_col_acc_spec, conv_row_acc_spec, conv_simd8_acc_spec,
+    interior_end_spec, interior_start_spec, lane_f32, right_pad_spec
+from RattleIeee.Float use canonicalize
+from native.List use length
+
+abbrev pub convolve_x_opt {𝓁} : convolve_x_opt-given {𝓁, _}
+convolve_x_opt = record {
+  row_loop = λ now.
+    (now.y ≤ now.height)
+    × (now.x_start ≡ interior_start_spec now.width now.radius)
+    × (now.x_end ≡ interior_end_spec now.width now.radius now.klen)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now (yy * now.width) now.width xx now.radius now.mode now.klen));
+  row_loop-measure = λ now. now.height - now.y;
+
+  left_loop = λ now.
+    (now.y < now.height)
+    × (now.xl ≤ now.x_start)
+    × (now.x_start ≡ interior_start_spec now.width now.radius)
+    × (now.x_end ≡ interior_end_spec now.width now.radius now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now (yy * now.width) now.width xx now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.xl →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width xx now.radius now.mode now.klen));
+  left_loop-measure = λ now. now.x_start - now.xl;
+
+  left_tap = λ now.
+    (now.y < now.height)
+    × (now.xl < now.x_start)
+    × (now.jl ≤ now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (canonicalize now.acc ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width now.xl now.radius now.mode now.jl));
+  left_tap-measure = λ now. now.klen - now.jl;
+
+  int_loop = λ now.
+    (now.y < now.height)
+    × (now.x_start ≤ now.xi)
+    × (now.xi ≤ now.x_end)
+    × (now.x_start ≡ interior_start_spec now.width now.radius)
+    × (now.x_end ≡ interior_end_spec now.width now.radius now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now (yy * now.width) now.width xx now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.xi →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width xx now.radius now.mode now.klen));
+  int_loop-measure = λ now. now.x_end - now.xi;
+
+  int_tap = λ now.
+    (now.y < now.height)
+    × (now.x_start ≤ now.xi)
+    × (now.xi < now.x_end)
+    × (now.x_start ≡ interior_start_spec now.width now.radius)
+    × (now.x_end ≡ interior_end_spec now.width now.radius now.klen)
+    × (now.ji ≤ now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (now.base ≡ now.row_off + (now.xi - now.radius))
+    × (canonicalize now.acc ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width now.xi now.radius now.mode now.ji));
+  int_tap-measure = λ now. now.klen - now.ji;
+
+  right_loop = λ now.
+    (now.y < now.height)
+    × (now.x_end ≤ now.xr)
+    × (now.xr ≤ now.width)
+    × (now.x_start ≡ interior_start_spec now.width now.radius)
+    × (now.x_end ≡ interior_end_spec now.width now.radius now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.y → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now (yy * now.width) now.width xx now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.xr →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width xx now.radius now.mode now.klen));
+  right_loop-measure = λ now. now.width - now.xr;
+
+  right_tap = λ now.
+    (now.y < now.height)
+    × (now.xr < now.width)
+    × (now.jr ≤ now.klen)
+    × (now.row_off ≡ now.y * now.width)
+    × (canonicalize now.acc ≡ canonicalize (conv_row_acc_spec now.src.now now.kernel.now now.row_off now.width now.xr now.radius now.mode now.jr));
+  right_tap-measure = λ now. now.klen - now.jr;
+}
+
+abbrev pub convolve_y_opt {𝓁} : convolve_y_opt-given {𝓁, _}
+convolve_y_opt = record {
+  top_row = λ now.
+    (now.yt ≤ now.y_start)
+    × (now.y_start ≡ interior_start_spec now.height now.radius)
+    × (now.y_end ≡ interior_end_spec now.height now.radius now.klen)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.yt → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen));
+  top_row-measure = λ now. now.y_start - now.yt;
+
+  top_col = λ now.
+    (now.yt < now.y_start)
+    × (now.x ≤ now.width)
+    × (now.row_off ≡ now.yt * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.yt → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.x →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx now.yt now.radius now.mode now.klen));
+  top_col-measure = λ now. now.width - now.x;
+
+  top_tap = λ now.
+    (now.yt < now.y_start)
+    × (now.x < now.width)
+    × (now.j ≤ now.klen)
+    × (now.row_off ≡ now.yt * now.width)
+    × (canonicalize now.acc ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height now.x now.yt now.radius now.mode now.j));
+  top_tap-measure = λ now. now.klen - now.j;
+
+  int_row = λ now.
+    (now.y_start ≤ now.yi)
+    × (now.yi ≤ now.y_end)
+    × (now.y_start ≡ interior_start_spec now.height now.radius)
+    × (now.y_end ≡ interior_end_spec now.height now.radius now.klen)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.yi → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen));
+  int_row-measure = λ now. now.y_end - now.yi;
+
+  int_col = λ now.
+    (now.y_start ≤ now.yi)
+    × (now.yi < now.y_end)
+    × (now.y_start ≡ interior_start_spec now.height now.radius)
+    × (now.y_end ≡ interior_end_spec now.height now.radius now.klen)
+    × (now.x ≤ now.width)
+    × (now.row_off ≡ now.yi * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.yi → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.x →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx now.yi now.radius now.mode now.klen));
+  int_col-measure = λ now. now.width - now.x;
+
+  int_tap = λ now.
+    (now.y_start ≤ now.yi)
+    × (now.yi < now.y_end)
+    × (now.y_start ≡ interior_start_spec now.height now.radius)
+    × (now.y_end ≡ interior_end_spec now.height now.radius now.klen)
+    × (now.x < now.width)
+    × (now.j ≤ now.klen)
+    × (now.row_off ≡ now.yi * now.width)
+    × (canonicalize now.acc ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height now.x now.yi now.radius now.mode now.j));
+  int_tap-measure = λ now. now.klen - now.j;
+
+  bot_row = λ now.
+    (now.y_end ≤ now.yb)
+    × (now.yb ≤ now.height)
+    × (now.y_start ≡ interior_start_spec now.height now.radius)
+    × (now.y_end ≡ interior_end_spec now.height now.radius now.klen)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.yb → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen));
+  bot_row-measure = λ now. now.height - now.yb;
+
+  bot_col = λ now.
+    (now.y_end ≤ now.yb)
+    × (now.yb < now.height)
+    × (now.x ≤ now.width)
+    × (now.row_off ≡ now.yb * now.width)
+    × (length now.dst.old ≡ length now.args.dst.old)
+    × ((yy : ℕ) → yy < now.yb → (xx : ℕ) → xx < now.width →
+        clane_f32 now.dst.old (yy * now.width + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx yy now.radius now.mode now.klen))
+    × ((xx : ℕ) → xx < now.x →
+        clane_f32 now.dst.old (now.row_off + xx)
+        ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height xx now.yb now.radius now.mode now.klen));
+  bot_col-measure = λ now. now.width - now.x;
+
+  bot_tap = λ now.
+    (now.y_end ≤ now.yb)
+    × (now.yb < now.height)
+    × (now.x < now.width)
+    × (now.j ≤ now.klen)
+    × (now.row_off ≡ now.yb * now.width)
+    × (canonicalize now.acc ≡ canonicalize (conv_col_acc_spec now.src.now now.kernel.now now.width now.height now.x now.yb now.radius now.mode now.j));
+  bot_tap-measure = λ now. now.klen - now.j;
+}
+
+abbrev pub convolve_rgba2_f32x8 {𝓁} : convolve_rgba2_f32x8-given {𝓁, _}
+convolve_rgba2_f32x8 = record {
+  simd_tap = λ now.
+    (now.j ≤ now.klen)
+    × (length now.acc ≡ 8)
+    × ((l : ℕ) → l < 8 →
+        clane_f32 now.acc l
+        ≡ canonicalize (conv_simd8_acc_spec now.src.now now.kernel.now now.base now.j l));
+  simd_tap-measure = λ now. now.klen - now.j;
+}

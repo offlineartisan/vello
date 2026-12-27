@@ -1,0 +1,9 @@
+-- SPDX-License-Identifier: MIT
+-- Re-exports all shared specs from `vello_base` (and transitively `dsp_core`)
+-- with zero duplication.
+
+pub from Rattle.vello_base.specs use
+    clane_f32, conv_col_acc_spec, conv_col_interior_spec, conv_row_acc_spec,
+    conv_row_interior_spec, conv_simd8_acc_spec, extend_idx_spec, fir_mac32,
+    interior_end_spec, interior_start_spec, lane_f32, right_pad_spec,
+    sample_col_spec, sample_row_spec, zero32

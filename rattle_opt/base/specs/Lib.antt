@@ -1,0 +1,120 @@
+-- SPDX-License-Identifier: MIT
+-- Specifications for Vello Gaussian blur separable 1D convolution (Regime B, 0 ULP).
+-- Reuses `dsp_core` Lanes, Dot (`fir_mac32`), and GridIndex (`idx2d_lt`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, cond, eqb, false, leb, ltb, max, min,
+    true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleIeee.Float use Float, canonicalize
+pub from Rattle.dsp_core.specs.Dot use fir_mac32
+pub from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32, zero32
+
+-- Unsigned equivalent of `extend(x + j - radius, size, mode)` for `mode`:
+--   0 = EdgeMode::None      (returns None when out of bounds)
+--   1 = EdgeMode::Duplicate (clamps to [0, size - 1])
+--   2 = EdgeMode::Wrap      (wraps modulo size)
+--   3 = EdgeMode::Mirror    (reflects across boundaries with period 2 * size)
+abbrev pub extend_idx_spec : (x j radius size mode : ℕ) → Option ℕ
+extend_idx_spec x j radius size mode =
+    cond (ltb (x + j) radius)
+        (let d = radius - (x + j) in
+         cond (eqb mode 0) None
+           (cond (eqb mode 1) (Some 0)
+             (cond (eqb mode 2)
+               (let m = d % size in
+                Some (cond (eqb m 0) 0 (size - m)))
+               (let period = size * 2 in
+                let m = d % period in
+                let r = cond (eqb m 0) 0 (period - m) in
+                Some (cond (ltb r size) r (period - r - 1))))))
+        (let c = (x + j) - radius in
+         cond (ltb c size)
+           (Some c)
+           (cond (eqb mode 0) None
+             (cond (eqb mode 1) (Some (size - 1))
+               (cond (eqb mode 2)
+                 (Some (c % size))
+                 (let period = size * 2 in
+                  let r = c % period in
+                  Some (cond (ltb r size) r (period - r - 1)))))))
+
+-- Sample one element along a row of length `width` starting at `row_off`.
+abbrev pub sample_row_spec :
+    (src : List Float) → (row_off width x j radius mode : ℕ) → Float
+sample_row_spec src row_off width x j radius mode =
+    elim (extend_idx_spec x j radius width mode) [
+        None ↦ zero32
+      | Some sx ↦ lane_f32 src (row_off + sx)
+    ]
+
+-- Sequential left-to-right IEEE-754 binary32 FIR accumulation over taps [0..n)
+-- using `dsp_core::fir_mac32` (exact `acc + px * k` order, 0 ULP).
+abbrev pub conv_row_acc_spec :
+    (src kernel : List Float) → (row_off width x radius mode n : ℕ) → Float
+conv_row_acc_spec _ _ _ _ _ _ _ zero = zero32
+conv_row_acc_spec src kernel row_off width x radius mode (suc n) =
+    fir_mac32
+        (conv_row_acc_spec src kernel row_off width x radius mode n)
+        (sample_row_spec src row_off width x n radius mode)
+        (lane_f32 kernel n)
+
+-- Interior branchless accumulation over contiguous slice elements `src[row_off + x + n - radius]`.
+abbrev pub conv_row_interior_spec :
+    (src kernel : List Float) → (row_off x radius n : ℕ) → Float
+conv_row_interior_spec _ _ _ _ _ zero = zero32
+conv_row_interior_spec src kernel row_off x radius (suc n) =
+    fir_mac32
+        (conv_row_interior_spec src kernel row_off x radius n)
+        (lane_f32 src (row_off + (x + n - radius)))
+        (lane_f32 kernel n)
+
+-- Sequential vertical IEEE-754 binary32 FIR accumulation for pixel `(x, y)` in a
+-- row-major `width × height` buffer using `dsp_core::fir_mac32`.
+abbrev pub sample_col_spec :
+    (src : List Float) → (width height x y j radius mode : ℕ) → Float
+sample_col_spec src width height x y j radius mode =
+    elim (extend_idx_spec y j radius height mode) [
+        None ↦ zero32
+      | Some sy ↦ lane_f32 src (sy * width + x)
+    ]
+
+abbrev pub conv_col_acc_spec :
+    (src kernel : List Float) → (width height x y radius mode n : ℕ) → Float
+conv_col_acc_spec _ _ _ _ _ _ _ _ zero = zero32
+conv_col_acc_spec src kernel width height x y radius mode (suc n) =
+    fir_mac32
+        (conv_col_acc_spec src kernel width height x y radius mode n)
+        (sample_col_spec src width height x y n radius mode)
+        (lane_f32 kernel n)
+
+-- Interior branchless vertical accumulation: no `extend_idx_spec`.
+abbrev pub conv_col_interior_spec :
+    (src kernel : List Float) → (width x y radius n : ℕ) → Float
+conv_col_interior_spec _ _ _ _ _ _ zero = zero32
+conv_col_interior_spec src kernel width x y radius (suc n) =
+    fir_mac32
+        (conv_col_interior_spec src kernel width x y radius n)
+        (lane_f32 src ((y + n - radius) * width + x))
+        (lane_f32 kernel n)
+
+-- Partition endpoints for arbitrary `(size, radius, klen)`.
+abbrev pub right_pad_spec : (klen radius : ℕ) → ℕ
+right_pad_spec klen radius = klen - (radius + 1)
+
+abbrev pub interior_start_spec : (size radius : ℕ) → ℕ
+interior_start_spec size radius = min radius size
+
+abbrev pub interior_end_spec : (size radius klen : ℕ) → ℕ
+interior_end_spec size radius klen =
+    max (interior_start_spec size radius) (size - right_pad_spec klen radius)
+
+-- 8-lane (two adjacent RGBA pixels) sequential FIR accumulation for lane `l < 8`.
+abbrev pub conv_simd8_acc_spec :
+    (src kernel : List Float) → (base klen l : ℕ) → Float
+conv_simd8_acc_spec _ _ _ zero _ = zero32
+conv_simd8_acc_spec src kernel base (suc n) l =
+    fir_mac32
+        (conv_simd8_acc_spec src kernel base n l)
+        (lane_f32 src (base + n * 8 + l))
+        (lane_f32 kernel n)

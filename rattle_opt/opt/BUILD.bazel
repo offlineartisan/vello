@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "vello_opt",
+    proved = True,
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//base:vello_base",
+        "@rattle//library/std",
+        "@rattle_dsp_proofs//dsp_core",
+    ],
+)
+
+rattle_test(
+    name = "vello_opt_test",
+    size = "small",
+    crate = ":vello_opt",
+    proved = True,
+)

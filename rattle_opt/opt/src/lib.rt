@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) border/interior
+//! split horizontal and vertical convolution kernels and 8-lane SIMD (two RGBA pixels)
+//! accumulation kernel, proved bit-exact (Regime B, 0 ULP) against `vello_base::specs`.
+
+use core::simd::prelude::*;
+use dsp_core::{fir_mac32, fir_mac_f32x8, load_f32x8, store_f32x8};
+use vello_base::extend_idx;
+
+ghost { from RattleIeee.Float use canonicalize };
+
+#[inline(always)]
+pub fn right_pad(klen: usize, radius: usize) -> usize
+    ensures { result ≡ specs.right_pad_spec klen radius }
+{
+    klen.saturating_sub(radius.saturating_add(1))
+}
+
+#[inline(always)]
+pub fn interior_start(size: usize, radius: usize) -> usize
+    ensures { result ≡ specs.interior_start_spec size radius }
+{
+    if radius < size { radius } else { size }
+}
+
+#[inline(always)]
+pub fn interior_end(size: usize, radius: usize, klen: usize) -> usize
+    ensures { result ≡ specs.interior_end_spec size radius klen }
+{
+    let start = interior_start(size, radius);
+    let r = size.saturating_sub(right_pad(klen, radius));
+    if start < r { r } else { start }
+}
+
+/// Optimized horizontal 1D convolution splitting each row into left border `[0..x_start)`,
+/// branchless interior `[x_start..x_end)`, and right border `[x_end..width)`.
+/// Proved bit-exact (0 ULP) to `convolve_x_base` for all `(width, height, radius, klen, mode)`.
+#[inline(never)]
+pub fn convolve_x_opt(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+)
+    requires {
+        (1 ≤ width) × (width ≤ 4096)
+        × (1 ≤ height) × (height ≤ 4096)
+        × (radius ≤ 128)
+        × (length kernel.now ≤ 256)
+        × (width * height ≤ length src.now)
+        × (width * height ≤ length dst.old)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures exact {
+        (y : ℕ) → y < height → (x : ℕ) → x < width →
+            specs.clane_f32 dst.new (y * width + x)
+            ≡ canonicalize (specs.conv_row_acc_spec src.now kernel.now (y * width) width x radius mode (length kernel.now))
+    }
+{
+    let klen = kernel.len();
+    let x_start = interior_start(width, radius);
+    let x_end = interior_end(width, radius, klen);
+    let mut y: usize = 0;
+    'row_loop: while y < height {
+        let row_off = y * width;
+
+        // Left border: [0 .. x_start)
+        let mut xl: usize = 0;
+        'left_loop: while xl < x_start {
+            let mut acc: f32 = 0.0_f32;
+            let mut jl: usize = 0;
+            'left_tap: while jl < klen {
+                let p: f32 = match extend_idx(xl, jl, radius, width, mode) {
+                    None => 0.0_f32,
+                    Some(sx) => src[row_off + sx],
+                };
+                acc = fir_mac32(acc, p, kernel[jl]);
+                jl += 1;
+            }
+            dst[row_off + xl] = acc;
+            xl += 1;
+        }
+
+        // Branchless interior: [x_start .. x_end) — zero EdgeMode dispatch or bounds logic.
+        let mut xi: usize = x_start;
+        'int_loop: while xi < x_end {
+            let mut acc: f32 = 0.0_f32;
+            let base = row_off + (xi - radius);
+            let mut ji: usize = 0;
+            'int_tap: while ji < klen {
+                acc = fir_mac32(acc, src[base + ji], kernel[ji]);
+                ji += 1;
+            }
+            dst[row_off + xi] = acc;
+            xi += 1;
+        }
+
+        // Right border: [x_end .. width)
+        let mut xr: usize = x_end;
+        'right_loop: while xr < width {
+            let mut acc: f32 = 0.0_f32;
+            let mut jr: usize = 0;
+            'right_tap: while jr < klen {
+                let p: f32 = match extend_idx(xr, jr, radius, width, mode) {
+                    None => 0.0_f32,
+                    Some(sx) => src[row_off + sx],
+                };
+                acc = fir_mac32(acc, p, kernel[jr]);
+                jr += 1;
+            }
+            dst[row_off + xr] = acc;
+            xr += 1;
+        }
+
+        y += 1;
+    }
+}
+
+/// Optimized vertical 1D convolution splitting rows into top border `[0..y_start)`,
+/// branchless interior `[y_start..y_end)`, and bottom border `[y_end..height)`.
+/// Proved bit-exact (0 ULP) to `convolve_y_base` for all `(width, height, radius, klen, mode)`.
+#[inline(never)]
+pub fn convolve_y_opt(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+)
+    requires {
+        (1 ≤ width) × (width ≤ 4096)
+        × (1 ≤ height) × (height ≤ 4096)
+        × (radius ≤ 128)
+        × (length kernel.now ≤ 256)
+        × (width * height ≤ length src.now)
+        × (width * height ≤ length dst.old)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures exact {
+        (y : ℕ) → y < height → (x : ℕ) → x < width →
+            specs.clane_f32 dst.new (y * width + x)
+            ≡ canonicalize (specs.conv_col_acc_spec src.now kernel.now width height x y radius mode (length kernel.now))
+    }
+{
+    let klen = kernel.len();
+    let y_start = interior_start(height, radius);
+    let y_end = interior_end(height, radius, klen);
+
+    // Top border rows: [0 .. y_start)
+    let mut yt: usize = 0;
+    'top_row: while yt < y_start {
+        let row_off = yt * width;
+        let mut x: usize = 0;
+        'top_col: while x < width {
+            let mut acc: f32 = 0.0_f32;
+            let mut j: usize = 0;
+            'top_tap: while j < klen {
+                let p: f32 = match extend_idx(yt, j, radius, height, mode) {
+                    None => 0.0_f32,
+                    Some(sy) => src[sy * width + x],
+                };
+                acc = fir_mac32(acc, p, kernel[j]);
+                j += 1;
+            }
+            dst[row_off + x] = acc;
+            x += 1;
+        }
+        yt += 1;
+    }
+
+    // Branchless interior rows: [y_start .. y_end)
+    let mut yi: usize = y_start;
+    'int_row: while yi < y_end {
+        let row_off = yi * width;
+        let mut x: usize = 0;
+        'int_col: while x < width {
+            let mut acc: f32 = 0.0_f32;
+            let mut j: usize = 0;
+            'int_tap: while j < klen {
+                let sy = yi + j - radius;
+                acc = fir_mac32(acc, src[sy * width + x], kernel[j]);
+                j += 1;
+            }
+            dst[row_off + x] = acc;
+            x += 1;
+        }
+        yi += 1;
+    }
+
+    // Bottom border rows: [y_end .. height)
+    let mut yb: usize = y_end;
+    'bot_row: while yb < height {
+        let row_off = yb * width;
+        let mut x: usize = 0;
+        'bot_col: while x < width {
+            let mut acc: f32 = 0.0_f32;
+            let mut j: usize = 0;
+            'bot_tap: while j < klen {
+                let p: f32 = match extend_idx(yb, j, radius, height, mode) {
+                    None => 0.0_f32,
+                    Some(sy) => src[sy * width + x],
+                };
+                acc = fir_mac32(acc, p, kernel[j]);
+                j += 1;
+            }
+            dst[row_off + x] = acc;
+            x += 1;
+        }
+        yb += 1;
+    }
+}
+
+/// 8-lane (two adjacent RGBA pixels) branchless interior convolution step using
+/// `dsp_core::fir_mac_f32x8`, proved bit-exact (0 ULP) per lane to scalar `fir_mac32`.
+#[inline(never)]
+pub fn convolve_rgba2_f32x8(
+    src: &[f32],
+    dst: &mut [f32],
+    kernel: &[f32],
+    base: usize,
+    klen: usize,
+)
+    requires {
+        (klen ≤ 256)
+        × (klen ≤ length kernel.now)
+        × (base + klen * 8 ≤ length src.now)
+        × (8 ≤ length dst.old)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures exact {
+        (l : ℕ) → l < 8 →
+            specs.clane_f32 dst.new l
+            ≡ canonicalize (specs.conv_simd8_acc_spec src.now kernel.now base klen l)
+    }
+{
+    let mut acc = f32x8::splat(0.0_f32);
+    let mut j: usize = 0;
+    'simd_tap: while j < klen {
+        let px = load_f32x8(src, base + j * 8);
+        let w = f32x8::splat(kernel[j]);
+        acc = fir_mac_f32x8(acc, px, w);
+        j += 1;
+    }
+    store_f32x8(dst, 0, acc);
+}
+
+#[test]
+fn test_vello_opt()
+    panics_only_if { ⊤ }
+{
+    let src = [0.0_f32, 4.0, 0.0, 8.0, 0.0, 2.0, 6.0];
+    let k = [0.25_f32, 0.5, 0.25];
+    let mut dst_x = [0.0_f32; 7];
+    let mut dst_base = [0.0_f32; 7];
+    vello_base::convolve_x_base(&src, &mut dst_base, 7, 1, &k, 1, 2);
+    convolve_x_opt(&src, &mut dst_x, 7, 1, &k, 1, 2);
+    assert_eq!(dst_x[0], dst_base[0]);
+    assert_eq!(dst_x[1], dst_base[1]);
+    assert_eq!(dst_x[2], dst_base[2]);
+    assert_eq!(dst_x[3], dst_base[3]);
+    assert_eq!(dst_x[4], dst_base[4]);
+    assert_eq!(dst_x[5], dst_base[5]);
+    assert_eq!(dst_x[6], dst_base[6]);
+
+    // Small width < 2 * radius
+    let small_src = [10.0_f32, 20.0, 30.0];
+    let big_k = [0.1_f32, 0.2, 0.4, 0.2, 0.1];
+    let mut small_opt = [0.0_f32; 3];
+    let mut small_base = [0.0_f32; 3];
+    vello_base::convolve_x_base(&small_src, &mut small_base, 3, 1, &big_k, 2, 3);
+    convolve_x_opt(&small_src, &mut small_opt, 3, 1, &big_k, 2, 3);
+    assert_eq!(small_opt[0], small_base[0]);
+    assert_eq!(small_opt[1], small_base[1]);
+    assert_eq!(small_opt[2], small_base[2]);
+
+    // 8-lane SIMD RGBA2 test
+    let s8 = [
+        1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0,
+        9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0,
+    ];
+    let k2 = [0.25_f32, 0.75];
+    let mut d8 = [0.0_f32; 8];
+    convolve_rgba2_f32x8(&s8, &mut d8, &k2, 0, 2);
+    assert_eq!(d8[0], 7.0);
+    assert_eq!(d8[7], 14.0);
+}

@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exposing the proved `vello_base` and `vello_opt` convolution kernels
+//! as `libvello_rattle.so` (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`).
+
+use vello_base::{convolve_x_base, convolve_y_base};
+use vello_opt::{convolve_rgba2_f32x8, convolve_x_opt, convolve_y_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vello_rattle_convolve_x_base(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+) -> i32 {
+    if width < 1 || width > 4096 || height < 1 || height > 4096 || radius > 128 || kernel.len() > 256 {
+        return -1;
+    }
+    let total = width * height;
+    if src.len() < total || dst.len() < total {
+        return -1;
+    }
+    convolve_x_base(src, dst, width, height, kernel, radius, mode);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vello_rattle_convolve_x_opt(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+) -> i32 {
+    if width < 1 || width > 4096 || height < 1 || height > 4096 || radius > 128 || kernel.len() > 256 {
+        return -1;
+    }
+    let total = width * height;
+    if src.len() < total || dst.len() < total {
+        return -1;
+    }
+    convolve_x_opt(src, dst, width, height, kernel, radius, mode);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vello_rattle_convolve_y_base(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+) -> i32 {
+    if width < 1 || width > 4096 || height < 1 || height > 4096 || radius > 128 || kernel.len() > 256 {
+        return -1;
+    }
+    let total = width * height;
+    if src.len() < total || dst.len() < total {
+        return -1;
+    }
+    convolve_y_base(src, dst, width, height, kernel, radius, mode);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vello_rattle_convolve_y_opt(
+    src: &[f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+    kernel: &[f32],
+    radius: usize,
+    mode: u32,
+) -> i32 {
+    if width < 1 || width > 4096 || height < 1 || height > 4096 || radius > 128 || kernel.len() > 256 {
+        return -1;
+    }
+    let total = width * height;
+    if src.len() < total || dst.len() < total {
+        return -1;
+    }
+    convolve_y_opt(src, dst, width, height, kernel, radius, mode);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vello_rattle_convolve_rgba2_f32x8(
+    src: &[f32],
+    dst: &mut [f32],
+    kernel: &[f32],
+    base: usize,
+    klen: usize,
+) -> i32 {
+    if klen > 256 || klen > kernel.len() || dst.len() < 8 {
+        return -1;
+    }
+    let span = klen * 8;
+    if src.len() < span || base > src.len() - span {
+        return -1;
+    }
+    convolve_rgba2_f32x8(src, dst, kernel, base, klen);
+    0
+}
