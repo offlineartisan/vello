@@ -22,3 +22,20 @@
 
 ## Phase 3: Native Backport, Oracle & Benchmarks
 (Updated on `perf/blur-interior-split` verification run.)
+- Golden oracle (unmodified upstream vs `split` and `tiled16`, 8 sizes x 5 sigmas x 4 `EdgeMode`s, 681,120 bytes): FNV-1a `0e1be5f70fa5a756`, 0-bit diff.
+- Pinned CPU-0 interleaved benchmark (`taskset -c 0`, 25 rounds after 5 warmup, AMD Ryzen 9 7900X3D, x86-64 Linux, `rustc 1.101.0`, default release profile):
+  - `64x64 s=1.0 k=7 None`: X `213.5 -> 185.3 us` (1.15x), Y `264.0 -> 174.3 us` (1.51x), tiled16 Y `289.4 us` (0.91x)
+  - `256x256 s=1.0 k=7 None`: X `3545.9 -> 2642.4 us` (1.34x), Y `3939.3 -> 2394.6 us` (1.65x), tiled16 Y `4018.4 us` (0.98x)
+  - `256x256 s=2.0 k=13 Duplicate`: X `4986.0 -> 3179.4 us` (1.57x), Y `5799.3 -> 3210.7 us` (1.81x), tiled16 Y `5353.3 us` (1.08x)
+  - `512x512 s=1.5 k=11 None`: X `18120.2 -> 12679.5 us` (1.43x), Y `21452.8 -> 12949.9 us` (1.66x), tiled16 Y `24017.8 us` (0.89x)
+  - `512x512 s=2.0 k=13 Wrap`: X `27775.1 -> 16389.5 us` (1.69x), Y `32166.7 -> 15293.6 us` (2.10x), tiled16 Y `30452.1 us` (1.06x)
+  - `512x512 s=2.0 k=13 Mirror`: X `36308.6 -> 18156.7 us` (2.00x), Y `42808.9 -> 20317.1 us` (2.11x), tiled16 Y `38941.5 us` (1.10x)
+  - `1024x1024 s=2.0 k=13 Duplicate`: X `82367.6 -> 57989.8 us` (1.42x), Y `111840.9 -> 88639.4 us` (1.26x), tiled16 Y `95921.4 us` (1.17x)
+  - `10x10 s=2.0 k=13 Mirror` (all-border): X `2.8 -> 2.5 us` (1.09x), Y `2.9 -> 2.7 us` (1.05x), tiled16 Y `3.2 us` (0.89x)
+- Decision: kept pure border/interior split (simpler and faster than `tiled16`).
+- Native verification on `perf/blur-interior-split` (`bc0aed8`):
+  - `cargo fmt --check`: PASS
+  - `cargo test -p vello_cpu -j2`: 101 passed, 0 failed; 1 doctest passed
+  - `cargo check -p vello_cpu --no-default-features --features libm,u8_pipeline -j2`: PASS (`#![no_std]`)
+  - `cargo clippy -p vello_cpu --all-targets -j2 -- -D warnings`: PASS
+  - Native planted-bug checks (offset `x` by +1 in `convolve_x` interior, wrong `right_pad` in `interior_bounds`, wrong `src_base` in `convolve_y` interior): all 3 failed `test_convolve_matches_reference_all_modes`; restored -> 29/29 `gaussian_blur` tests passed.
